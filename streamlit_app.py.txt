@@ -1,0 +1,518 @@
+# -*- coding: utf-8 -*-
+# ============================================================
+# COTIZADOR + PROYECCIÓN (Versión Streamlit - FINAL Y COMPLETA)
+# ============================================================
+
+import uuid, math
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import streamlit as st  
+import os 
+
+# -----------------------------
+# CONFIGURACIÓN DE PÁGINA
+# -----------------------------
+st.set_page_config(
+    page_title="Cotizador de Remodelación",
+    page_icon="🏗️",
+    layout="wide" 
+)
+
+# -----------------------------
+# LÓGICA DE NEGOCIO Y DATOS (Incluye todas las constantes originales)
+# -----------------------------
+
+# Parámetros por tipo de obra
+OBRA_CONFIG = {
+    "Obra blanca (acabados/interiores)": {"mano_obra_pct": 15.0, "imprevistos_pct": 10.0},
+    "Obra negra (estructura/obra gris)": {"mano_obra_pct": 18.0, "imprevistos_pct": 12.0},
+}
+IVA_PCT_DEFAULT = 19.0
+
+# CATÁLOGOS COMPLETOS 
+CATALOGO_BLANCA = {
+    "Pisos y Revestimientos": {
+        "Piso cerámica estándar":     {"unit": "m2", "price":  80000},
+        "Piso porcelanato nacional":  {"unit": "m2", "price": 140000},
+        "Piso porcelanato importado": {"unit": "m2", "price": 180000},
+        "Piso laminado":              {"unit": "m2", "price": 110000},
+        "Piso madera natural":        {"unit": "m2", "price": 220000},
+        "Piso mármol":                {"unit": "m2", "price": 300000},
+        "Enchape (baño/cocina)":      {"unit": "m2", "price": 130000},
+        "Concreto pulido":            {"unit": "m2", "price":  90000},
+    },
+    "Paredes y Pintura": {
+        "Pintura vinílica":           {"unit": "m2", "price":  25000},
+        "Pintura acrílica lavable":   {"unit": "m2", "price":  35000},
+        "Pintura epóxica (zonas húmedas)": {"unit": "m2", "price": 50000},
+        "Papel tapiz decorativo":     {"unit": "m2", "price":  60000},
+        "Revestimiento texturizado":  {"unit": "m2", "price":  45000},
+    },
+    "Carpintería y Puertas": {
+        "Puerta MDF estándar":        {"unit": "unidad", "price": 380000},
+        "Puerta madera maciza":       {"unit": "unidad", "price": 750000},
+        "Puerta metálica seguridad":  {"unit": "unidad", "price": 900000},
+        "Closet empotrado (frentes)": {"unit": "m2", "price": 220000},
+        "Mueble de baño":             {"unit": "unidad", "price": 550000},
+        "Mueble inferior de cocina (ml)": {"unit": "ml", "price": 420000},
+    },
+    "Baños y Cocina": {
+        "Inodoro + kit instalación":  {"unit": "unidad", "price": 450000},
+        "Lavamanos + grifería":       {"unit": "unidad", "price": 380000},
+        "Enchape zona húmeda":        {"unit": "m2", "price": 140000},
+        "Encimera granito":           {"unit": "m2", "price": 280000},
+        "Encimera cuarzo":            {"unit": "m2", "price": 420000},
+        "Encimera mármol":            {"unit": "m2", "price": 500000},
+        "Mueble inferior cocina (ml)":{"unit": "ml", "price": 450000},
+    },
+    "Iluminación y Eléctricos": {
+        "Punto eléctrico estándar":   {"unit": "punto",  "price":  60000},
+        "Luminaria LED empotrada":    {"unit": "unidad", "price":  85000},
+        "Interruptor/tomacorriente":  {"unit": "unidad", "price":  35000},
+        "Canalización/cableado (ml)": {"unit": "ml", "price":  18000},
+        "Luminaria decorativa":       {"unit": "unidad", "price": 150000},
+    },
+    "Ventanas y Vidrios": {
+        "Ventana aluminio + vidrio claro": {"unit": "m2", "price": 240000},
+        "Ventana PVC + vidrio claro":      {"unit": "m2", "price": 280000},
+        "Vidrio templado":                 {"unit": "m2", "price": 350000},
+        "Vidrio laminado":                 {"unit": "m2", "price": 420000},
+    },
+    "Fontanería y Accesorios": {
+        "Punto de agua (baño/cocina)": {"unit": "punto",  "price":  80000},
+        "Grifería cocina (estándar)":  {"unit": "unidad", "price": 220000},
+        "Lavaplatos + desagüe":        {"unit": "unidad", "price": 260000},
+        "Accesorios baño (juego)":     {"unit": "unidad", "price": 170000},
+    },
+}
+CATALOGO_NEGRA = {
+    "Partidas de Obra Negra": {
+        "Demolición controlada (m²)":        {"unit": "m2", "price":  50000},
+        "Retiro de escombros (m³)":          {"unit": "m3", "price":  80000},
+        "Cimentación corridas (m³)":         {"unit": "m3", "price": 320000},
+        "Estructura de concreto (m³)":       {"unit": "m3", "price": 450000},
+        "Acero de refuerzo (kg)":            {"unit": "unidad", "price":  6000},
+        "Mampostería/muros (m²)":            {"unit": "m2", "price": 120000},
+        "Encofrado/formaleta (m²)":          {"unit": "m2", "price":  90000},
+        "Revoque/pañete (m²)":               {"unit": "m2", "price":  65000},
+        "Losa alivianada (m²)":               {"unit": "m2", "price": 220000},
+        "Canalización eléctrica base (ml)":  {"unit": "ml", "price":  20000},
+        "Red hidrosanitaria base (punto)":   {"unit": "punto", "price": 90000},
+        "Impermeabilización (m²)":           {"unit": "m2", "price":  85000},
+        "Acometida eléctrica (unidad)":      {"unit": "unidad", "price": 380000},
+        "Acometida de agua (unidad)":        {"unit": "unidad", "price": 350000},
+    }
+}
+MULT_COLOR   = {"Blanco/Neutro":1.00, "Gris/Beige":1.05, "Negro/Especial":1.10}
+MULT_ACABADO = {"Mate/Liso":1.00, "Brillante/Pulido":1.10, "Antideslizante":1.15, "Texturizado":1.12}
+MULT_ORIGEN  = {"Nacional":1.00, "Importado":1.15}
+LEVEL_MULT   = {"Básico": 0.90, "Estándar": 1.00, "Premium": 1.40}
+INTEL_PLUS   = 0.15  
+SCENARIOS = {
+    "Peor de los casos": {"g_mat_annual": 0.10, "g_labor_annual": 0.08, "g_fx_annual": 0.10},
+    "Escenario normal":  {"g_mat_annual": 0.06, "g_labor_annual": 0.06, "g_fx_annual": 0.05},
+    "Mejor de los casos":{"g_mat_annual": 0.03, "g_labor_annual": 0.03, "g_fx_annual": 0.00},
+}
+
+
+# -----------------------------
+# FUNCIONES DE UTILIDAD
+# -----------------------------
+
+def form_cop(v): return f"COP ${v:,.0f}"
+
+def calcular_subtotal(unit_price, qty, mult_total):
+    if qty is None or qty <= 0: return 0.0
+    return float(unit_price) * float(qty) * float(mult_total)
+
+def _calc_current_totals(items_list):
+    if not items_list or not isinstance(items_list, list) or not all(isinstance(i, dict) for i in items_list):
+        return 0.0, 0.0, 0.0, 0.0, 0.0
+    
+    try:
+        items_df = pd.DataFrame(items_list)
+    except ValueError:
+        return 0.0, 0.0, 0.0, 0.0, 0.0
+
+    mano_obra_pct = st.session_state.get("mano_obra_pct", 0.0)
+    imprevistos_pct = st.session_state.get("imprevistos_pct", 0.0)
+    
+    base_subtotal = items_df["subtotal"].sum()
+    mano_obra = base_subtotal * (mano_obra_pct / 100.0)
+    imprev = (base_subtotal + mano_obra) * (imprevistos_pct / 100.0)
+    before_tax = base_subtotal + mano_obra + imprev
+    iva_val = before_tax * (IVA_PCT_DEFAULT / 100.0)
+    total = before_tax + iva_val
+    return base_subtotal, mano_obra, imprev, iva_val, total
+
+def _project_item_price(item, g_mat, g_fx, t):
+    base = float(item["precio_base"]); qty = float(item["cantidad"]); mult = float(item["mult_total"])
+    origen = str(item.get("origen","Nacional"))
+    factor = (1.0 + g_mat * t) + (g_fx * t if "Importado" in origen else 0.0)
+    return base * factor * qty * mult
+
+def _calc_projected_totals(items, g_mat, g_lab, g_fx, t):
+    if not items or not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        return 0,0,0,0,0, pd.DataFrame(columns=["subtotal_proj"])
+        
+    rows = []
+    for it in items:
+        proj_sub = _project_item_price(it, g_mat, g_fx, t)
+        rows.append({**it, "subtotal_proj": proj_sub})
+    
+    try:
+        dfp = pd.DataFrame(rows) 
+    except ValueError:
+        return 0,0,0,0,0, pd.DataFrame(columns=["subtotal_proj"])
+
+    mano_pct = st.session_state.get("mano_obra_pct", 0.0) / 100.0
+    impr_pct = st.session_state.get("imprevistos_pct", 0.0) / 100.0
+
+    base_sub_proj = dfp["subtotal_proj"].sum()
+    
+    mano_proj = (base_sub_proj) * ((1.0 + g_lab * t) * (mano_pct))
+    imprev_proj = (base_sub_proj + mano_proj) * (impr_pct)
+    before_tax_proj = base_sub_proj + mano_proj + imprev_proj
+    iva_proj = before_tax_proj * (IVA_PCT_DEFAULT / 100.0)
+    total_proj = before_tax_proj + iva_proj
+    return base_sub_proj, mano_proj, imprev_proj, iva_proj, total_proj, dfp
+
+
+# -----------------------------
+# MANEJO DE ESTADO (Streamlit)
+# -----------------------------
+
+def safe_init_session_state():
+    # Inicializa la sesión de Streamlit de forma segura, garantizando 'items' es una lista.
+    st.session_state.obra_tipo = st.session_state.get('obra_tipo', None)
+    st.session_state.mano_obra_pct = st.session_state.get('mano_obra_pct', 0.0)
+    st.session_state.imprevistos_pct = st.session_state.get('imprevistos_pct', 0.0)
+    st.session_state.is_obra_negra = st.session_state.get('is_obra_negra', False)
+    st.session_state.catalogo = st.session_state.get('catalogo', {})
+        
+    current_items = st.session_state.get('items')
+    # Resetea si no es lista o si contiene elementos no-diccionarios
+    if not isinstance(current_items, list) or not all(isinstance(i, dict) for i in current_items):
+        st.session_state.items = [] 
+
+safe_init_session_state()
+
+# -----------------------------
+# FUNCIONES DE "CALLBACK" (Streamlit)
+# -----------------------------
+
+def set_obra_tipo():
+    st.session_state.obra_tipo = st.session_state["obra_tipo_selector"] 
+    
+    cfg = OBRA_CONFIG[st.session_state.obra_tipo]
+    st.session_state.mano_obra_pct = cfg["mano_obra_pct"]
+    st.session_state.imprevistos_pct = cfg["imprevistos_pct"]
+    
+    if st.session_state.obra_tipo == "Obra negra (estructura/obra gris)":
+        st.session_state.catalogo = CATALOGO_NEGRA
+        st.session_state.is_obra_negra = True
+    else:
+        st.session_state.catalogo = CATALOGO_BLANCA
+        st.session_state.is_obra_negra = False
+    
+    st.session_state.items = [] # Limpiar ítems al cambiar de tipo
+
+def add_item_to_list(cat, mat, nivel, origen, color, acab, intel, qty):
+    if not mat:
+        st.warning("No se ha seleccionado ningún material.")
+        return
+    
+    # Re-asegurar que items es una lista justo antes de añadir
+    if not isinstance(st.session_state.items, list):
+         st.session_state.items = []
+         
+    if cat not in st.session_state.catalogo or mat not in st.session_state.catalogo[cat]:
+         st.error(f"Error: Material '{mat}' no encontrado en el catálogo de '{cat}'.")
+         return
+
+    cfg = st.session_state.catalogo[cat][mat]
+    unit, price = cfg["unit"], cfg["price"]
+    
+    mult = LEVEL_MULT[nivel] * MULT_ORIGEN[origen]
+    if not st.session_state.is_obra_negra:
+        mult *= MULT_COLOR[color] * MULT_ACABADO[acab]
+        if intel:
+            mult *= (1.0 + INTEL_PLUS)
+            
+    subtotal = calcular_subtotal(price, qty, mult)
+    
+    item = {
+        "id": str(uuid.uuid4())[:8],
+        "categoria": cat, "material": mat, "unidad": unit, "cantidad": qty, "precio_base": price,
+        "nivel": nivel, "origen": origen,
+        "mult_total": mult, "subtotal": subtotal
+    }
+    
+    if not st.session_state.is_obra_negra:
+        item.update({"color": color, "acabado": acab, "inteligente": bool(intel)})
+        
+    st.session_state.items.append(item) 
+    st.success(f"Ítem '{mat}' agregado!")
+
+def clear_items_list():
+    st.session_state.items = [] 
+    st.info("Lista de ítems vaciada.")
+
+# -----------------------------
+# RENDERIZADO DE LA UI 
+# -----------------------------
+
+# --- VISTA 1: "GATE" de Bienvenida ---
+if st.session_state.get('obra_tipo') is None:
+    
+    st.title("🏗️ Bienvenido/a al Cotizador de Remodelación")
+    st.markdown("""
+    <p>Primero elige el <b>tipo de obra</b> para adaptar la interfaz y los ítems:</p>
+    <ul>
+      <li><b>Obra blanca</b>: acabados, diseño, estética.</li>
+      <li><b>Obra negra</b>: estructura, cimentación, muros.</li>
+    </ul>
+    """, unsafe_allow_html=True)
+    
+    st.radio(
+        "Tipo de obra:",
+        options=list(OBRA_CONFIG.keys()),
+        index=None, 
+        key="obra_tipo_selector" 
+    )
+    
+    st.button(
+        "Continuar ➜",
+        type="primary",
+        on_click=set_obra_tipo,
+        disabled=(st.session_state.get("obra_tipo_selector") is None)
+    )
+
+# --- VISTA 2: Aplicación Principal ---
+else:
+    st.sidebar.title("Navegación")
+    app_section = st.sidebar.radio("Sección", ["Cotizador", "Proyección de Costos"])
+    
+    st.title(f"Cotizador: {st.session_state.obra_tipo}")
+    
+    if app_section == "Cotizador":
+    
+        # --- 1. Formulario de cotización ---
+        st.header("🧰 1. Configura y agrega ítems")
+        
+        with st.form("item_form"):
+            
+            col1, col2 = st.columns(2)
+            
+            cat_options = list(st.session_state.catalogo.keys()) if st.session_state.catalogo else []
+            initial_cat_val = cat_options[0] if cat_options else None
+            
+            with col1:
+                cat_val = st.selectbox("Categoría:", options=cat_options, key="category_select")
+            
+            mats = st.session_state.catalogo.get(cat_val, {})
+            mat_options = list(mats.keys())
+            
+            with col2:
+                current_mat = st.session_state.get("material_select_value", mat_options[0] if mat_options else None)
+                index_val = mat_options.index(current_mat) if current_mat in mat_options else (0 if mat_options else None)
+                
+                mat_val = st.selectbox("Ítem/Partida:", options=mat_options, key="material_select", index=index_val)
+                st.session_state.material_select_value = mat_val
+            
+            item_data = st.session_state.catalogo.get(cat_val, {}).get(mat_val, {"unit": "-", "price": 0})
+            unit = item_data["unit"]
+            price = item_data["price"]
+            
+            st.divider() 
+            
+            # Controles comunes a ambos tipos de obra
+            col1, col2 = st.columns(2)
+            with col1:
+                nivel_val = st.radio("Nivel:", options=list(LEVEL_MULT.keys()), index=1, horizontal=True)
+            with col2:
+                org_val = st.selectbox("Origen:", options=list(MULT_ORIGEN.keys()))
+
+            # Controles solo para Obra BLANCA
+            if not st.session_state.is_obra_negra:
+                col1, col2, col3 = st.columns(3)
+                with col1:
+                    color_val = st.selectbox("Color:", options=list(MULT_COLOR.keys()))
+                with col2:
+                    acab_val = st.selectbox("Acabado:", options=list(MULT_ACABADO.keys()))
+                with col3:
+                    st.write("") 
+                    st.write("")
+                    intel_val = st.checkbox("Opción Inteligente (+15%)")
+            else:
+                color_val, acab_val, intel_val = "N/A", "N/A", False
+            
+            st.divider()
+            
+            # Inputs de cantidad y métricas
+            col1, col2, col3 = st.columns([1.5, 1, 1])
+            with col1:
+                qty_val = st.number_input("Cantidad:", value=10.0, min_value=0.1, step=1.0)
+            with col2:
+                st.metric("Unidad", unit)
+            with col3:
+                st.metric("Precio Base", form_cop(price))
+            
+            submitted = st.form_submit_button(
+                "➕ Agregar ítem",
+                type="primary",
+                use_container_width=True,
+                disabled=(not mat_val)
+            )
+            
+            if submitted:
+                add_item_to_list(
+                    cat_val, mat_val, nivel_val, org_val,
+                    color_val, acab_val, intel_val, qty_val
+                )
+
+        # --- 2. Tabla de Ítems ---
+        st.header("🧾 2. Ítems seleccionados")
+        
+        if st.button("🗑️ Vaciar todos los ítems", type="secondary"):
+            clear_items_list()
+        
+        current_items = st.session_state.get('items', [])
+        valid_items = [item for item in current_items if isinstance(item, dict) and 'subtotal' in item]
+        
+        if valid_items:
+            try:
+                df = pd.DataFrame(valid_items)
+            except Exception:
+                st.session_state.items = [] 
+                df = pd.DataFrame()
+        else:
+            cols = [
+                "categoria", "material", "unidad", "cantidad", 
+                "precio_base", "nivel", "origen", "mult_total", "subtotal"
+            ]
+            if not st.session_state.is_obra_negra:
+                cols.extend(["inteligente", "color", "acabado"])
+
+            df = pd.DataFrame(columns=cols)
+
+        if df.empty:
+            st.info("Aún no has agregado ningún ítem.")
+            st.dataframe(df, use_container_width=True) 
+        else:
+            df_show = df.copy()
+            if "precio_base" in df_show.columns:
+                df_show["precio_base"] = df_show["precio_base"].apply(form_cop)
+            if "subtotal" in df_show.columns:
+                df_show["subtotal"] = df_show["subtotal"].apply(form_cop)
+            
+            cols_to_show = ["categoria", "material", "cantidad", "unidad", "precio_base", "subtotal"]
+            if not st.session_state.is_obra_negra:
+                 cols_to_show.extend(["nivel", "origen", "color", "acabado", "inteligente"])
+            else:
+                 cols_to_show.extend(["nivel", "origen"])
+            
+            valid_cols_to_show = [c for c in cols_to_show if c in df_show.columns]
+            
+            st.dataframe(df_show[valid_cols_to_show], use_container_width=True)
+        
+        # --- 3. Totales y Gráfico ---
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            st.header("💵 3. Totales")
+            base_subtotal, mano_obra, imprev, iva_val, total = _calc_current_totals(valid_items)
+            low, high = total*0.90, total*1.10
+
+            st.metric("Subtotal:", form_cop(base_subtotal))
+            
+            mo_pct_str = f"{st.session_state.get('mano_obra_pct', 0.0):.0f}%"
+            imp_pct_str = f"{st.session_state.get('imprevistos_pct', 0.0):.0f}%"
+            
+            st.markdown(f"""
+            - **Mano de obra ({mo_pct_str}):** {form_cop(mano_obra)}
+            - **Imprevistos ({imp_pct_str}):** {form_cop(imprev)}
+            - **IVA (19%):** {form_cop(iva_val)}
+            """)
+            st.metric("TOTAL ESTIMADO:", form_cop(total))
+            st.caption(f"Rango sugerido: {form_cop(low)}  →  {form_cop(high)}")
+
+        with col2:
+            st.header("📊 4. Distribución de costos")
+            if 'df' in locals() and not df.empty and base_subtotal > 0:
+                try:
+                    df['subtotal_numeric'] = pd.to_numeric(df['subtotal'].astype(str).str.replace('COP \$', '', regex=True).str.replace(',', '', regex=True), errors='coerce')
+                    by_cat = df.groupby("categoria")["subtotal_numeric"].sum().sort_values(ascending=False)
+                    
+                    fig, ax = plt.subplots(figsize=(6, 6))
+                    ax.pie(by_cat.values, labels=by_cat.index, autopct='%1.1f%%', startangle=140)
+                    
+                    st.pyplot(fig)
+                except Exception as e:
+                    st.error(f"Error al generar gráfico: {e}")
+            else:
+                st.info("Añade ítems con costo para ver la distribución.")
+
+    # --- Sección de Proyección ---
+    elif app_section == "Proyección de Costos":
+        st.header("📈 Proyección de Costos")
+        
+        current_items = st.session_state.get('items', [])
+        valid_items = [item for item in current_items if isinstance(item, dict) and 'subtotal' in item]
+        
+        if not valid_items:
+            st.warning("Debes agregar ítems al cotizador para poder ver la proyección.")
+        else:
+            col1, col2 = st.columns(2)
+            with col1:
+                proj_months = st.slider("Meses a proyectar:", 0, 36, 6)
+            with col2:
+                proj_scn_tb = st.radio(
+                    "Escenario:",
+                    options=list(SCENARIOS.keys()),
+                    index=1, 
+                    horizontal=True
+                )
+            
+            proj_admin = st.checkbox("🔒 Ajustes avanzados")
+            
+            s = SCENARIOS[proj_scn_tb]
+            g_mat, g_lab, g_fx = s["g_mat_annual"], s["g_labor_annual"], s["g_fx_annual"]
+            if proj_admin:
+                c1, c2, c3 = st.columns(3)
+                g_mat = c1.number_input("Mat anual", value=s["g_mat_annual"], step=0.01, format="%.2f", key="mat_rate")
+                g_lab = c2.number_input("Labor anual", value=s["g_labor_annual"], step=0.01, format="%.2f", key="lab_rate")
+                g_fx  = c3.number_input("FX anual", value=s["g_fx_annual"], step=0.01, format="%.2f", key="fx_rate")
+            
+            t = proj_months / 12.0
+            
+            cur_base, cur_mano, cur_imp, cur_iva, cur_total = _calc_current_totals(valid_items)
+            base_p, mano_p, imp_p, iva_p, total_p, dfp = _calc_projected_totals(valid_items, g_mat, g_lab, g_fx, t)
+
+            st.subheader("Comparativo de Totales")
+            col1, col2 = st.columns(2)
+            with col1:
+                st.markdown("#### Totales Actuales")
+                st.metric("Total Actual", form_cop(cur_total))
+            with col2:
+                st.markdown("#### Totales Proyectados")
+                st.metric(f"Total a {proj_months} meses", form_cop(total_p), delta=form_cop(total_p - cur_total))
+            
+            st.caption(f"Supuestos: Mat anual: {g_mat*100:.1f}% | Labor anual: {g_lab*100:.1f}% | FX anual: {g_fx*100:.1f}%")
+
+            st.subheader("📉 Evolución del costo proyectado")
+            
+            months = list(range(proj_months + 1))
+            totals = []
+            for m in months:
+                tm = m / 12.0
+                _, _, _, _, total_m, _ = _calc_projected_totals(valid_items, g_mat, g_lab, g_fx, tm)
+                totals.append(total_m)
+            
+            chart_data = pd.DataFrame({
+                "Mes": months,
+                "Costo Total Proyectado": totals
+            }).set_index("Mes")
+
+            st.line_chart(chart_data)
